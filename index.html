@@ -168,6 +168,7 @@
       background: #D93939;
     }
     .hero img { width: 100%; height: 100%; object-fit: cover; object-position: center; display: block; }
+    #page-home .hero { touch-action: none; } /* 배너에서의 스와이프는 스크립트가 한 번에 작업물로 넘김 */
     /* 홈 화면 넘김: 브라우저 기본 스크롤 스냅 (JS로 스크롤을 붙잡지 않아 버벅임 없음) */
     html.home-snap { scroll-snap-type: y mandatory; }
     html.home-snap #page-home { scroll-snap-align: start; } /* 배너는 sticky라 스냅 기준을 페이지 맨 위로 둠 */
@@ -1633,7 +1634,6 @@
     // 홈 스크롤
     // · 배너 ↔ 작업물: 한 번 스와이프/휠로 바로 넘어가는 모션 (직접 애니메이션)
     // · 작업물 안: 브라우저 기본 스크롤 그대로 (Works 페이지와 동일, 끊김 없음)
-    const HOME_ANIM_MS = 650;
     let homeScrollOn = false;
     let homeAnimating = false;
     let homeLockUntil = 0;
@@ -1646,21 +1646,25 @@
         && !document.body.classList.contains('modal-open') && !document.body.classList.contains('menu-open');
     }
     function homeLocked() { return homeAnimating || performance.now() < homeLockUntil; }
-    function snapTo(target) {
-      const start = window.scrollY, dist = target - start;
-      homeLockUntil = performance.now() + HOME_ANIM_MS + 250; // 트랙패드 관성 무시
-      if (Math.abs(dist) < 1) return;
-      homeAnimating = true;
-      const t0 = performance.now();
-      const ease = t => 1 - Math.pow(1 - t, 3);
-      const step = (now) => {
-        const t = Math.min(1, (now - t0) / HOME_ANIM_MS);
-        window.scrollTo({ top: start + dist * ease(t), behavior: 'instant' });
-        if (t < 1) requestAnimationFrame(step);
-        else { homeAnimating = false; updateHomeBg(); }
-      };
-      requestAnimationFrame(step);
+    // 이동은 브라우저 자체 부드러운 스크롤에 맡김 (JS로 매 프레임 움직이면 휴대폰에서 버벅임)
+    let homeAnimTarget = null, homeAnimTimer = null;
+    function finishHomeAnim() {
+      clearTimeout(homeAnimTimer);
+      homeAnimating = false; homeAnimTarget = null;
+      homeLockUntil = performance.now() + 200; // 트랙패드 관성 무시
+      updateHomeBg();
     }
+    function snapTo(target) {
+      if (Math.abs(target - window.scrollY) < 1) { homeLockUntil = performance.now() + 300; return; }
+      homeAnimating = true; homeAnimTarget = target;
+      window.scrollTo({ top: target, behavior: 'smooth' });
+      clearTimeout(homeAnimTimer);
+      homeAnimTimer = setTimeout(finishHomeAnim, 1000); // 안전장치
+    }
+    window.addEventListener('scroll', () => {
+      if (homeAnimating && homeAnimTarget !== null && Math.abs(window.scrollY - homeAnimTarget) < 2) finishHomeAnim();
+    }, { passive: true });
+    if ('onscrollend' in window) window.addEventListener('scrollend', () => { if (homeAnimating) finishHomeAnim(); });
 
     // 끌어당겼을 때 보이는 바탕색: 배너 쪽은 배너 빨강, 작업물 쪽은 검정
     let homeBgColor = null;
