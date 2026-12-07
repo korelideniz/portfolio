@@ -1033,9 +1033,31 @@
 
     let currentBookData = null;
 
-    function openBook(id) {
+    /* ── 책마다 고유 주소 (/book/책이름) ── */
+    // 주소에 쓰일 이름: slug가 있으면 그것, 없으면 표지 폴더 이름(archive/books/폴더/...), 그것도 없으면 id
+    function bookSlug(b) {
+      if (b.slug) return String(b.slug);
+      const m = String(b.cover || '').match(/\/books\/([^\/]+)\//);
+      const s = m ? m[1] : null;
+      // 같은 폴더를 쓰는 책이 둘 이상이면 id로 구분
+      if (!s || books.filter(x => !x.slug && String(x.cover || '').includes('/books/' + s + '/')).length > 1) return b.id;
+      return s;
+    }
+    function findBookBySlug(slug) {
+      if (!slug) return null;
+      let s = slug; try { s = decodeURIComponent(slug); } catch(e) {}
+      return books.find(b => bookSlug(b) === s || b.id === s) || null;
+    }
+    let bookHasListBehind = false;
+
+    // mode: 'push' = 목록에서 클릭 / 'history' = 앞으로·뒤로가기 / 'initial' = 공유 링크로 바로 들어옴
+    function openBook(id, mode) {
       const b = books.find(x => x.id === id);
       if (!b) return;
+      mode = mode || 'push';
+      if (mode === 'push') history.pushState({ page: 'book', book: bookSlug(b) }, '', '/book/' + encodeURIComponent(bookSlug(b)));
+      bookHasListBehind = mode !== 'initial';
+      document.title = b.title + ' | 데니즈 Koreli Deniz';
       currentBookData = b;
       document.getElementById('book-detail-cover').src = b.cover;
       document.getElementById('book-detail-cover').alt = b.title;
@@ -1054,11 +1076,21 @@
       document.getElementById('header').style.zIndex = '-1';
     }
 
-    function closeBook() {
-      document.getElementById('book-modal-backdrop').classList.remove('active');
+    // silent: 주소는 건드리지 않고 화면만 닫기
+    function closeBook(e, silent) {
+      const backdrop = document.getElementById('book-modal-backdrop');
+      if (!backdrop.classList.contains('active')) return;
+      backdrop.classList.remove('active');
       document.body.classList.remove('modal-open');
       document.getElementById('header').style.zIndex = '';
       currentBookData = null;
+      if (silent === true) return;
+      document.title = PAGE_TITLES.book;
+      if (bookSlugFromPath(location.pathname)) {
+        if (bookHasListBehind) history.back();
+        else history.replaceState({ page: 'book' }, '', '/book');
+      }
+      bookHasListBehind = false;
     }
 
     function shareBookLink() {
@@ -1218,8 +1250,28 @@
       });
     }
 
-    function openAsset(id) {
+    /* ── 아카이브 자료마다 고유 주소 (/archive/자료이름) ── */
+    // 주소에 쓰일 이름: slug가 있으면 그것, 없으면 썸네일 폴더 이름(archive/폴더/...), 그것도 없으면 id
+    function assetSlug(a) {
+      if (a.slug) return String(a.slug);
+      const m = String(a.thumb || '').match(/\/archive\/([^\/]+)\//);
+      const s = m ? m[1] : null;
+      if (!s || assets.filter(x => !x.slug && String(x.thumb || '').includes('/archive/' + s + '/')).length > 1) return a.id;
+      return s;
+    }
+    function findAssetBySlug(slug) {
+      if (!slug) return null;
+      let s = slug; try { s = decodeURIComponent(slug); } catch(e) {}
+      return assets.find(a => assetSlug(a) === s || a.id === s) || null;
+    }
+    let assetHasListBehind = false;
+
+    function openAsset(id, mode) {
       const a = assets.find(x => x.id === id); if (!a) return;
+      mode = mode || 'push';
+      if (mode === 'push') history.pushState({ page: 'assets', asset: assetSlug(a) }, '', '/archive/' + encodeURIComponent(assetSlug(a)));
+      assetHasListBehind = mode !== 'initial';
+      document.title = a.name + ' | 데니즈 Koreli Deniz';
       document.getElementById('asset-thumb').src = a.thumb;
       document.getElementById('asset-thumb').alt = a.name;
       document.getElementById('asset-name').textContent = a.name;
@@ -1235,11 +1287,19 @@
       requestAnimationFrame(() => observeModalImages(backdrop, '.assets-modal-detail-images img'));
     }
 
-    function closeAsset(e) {
+    // silent: 주소는 건드리지 않고 팝업만 닫기
+    function closeAsset(e, silent) {
       const backdrop = document.getElementById('assets-modal-backdrop');
       if (!backdrop.classList.contains('active')) return;
       backdrop.classList.remove('active'); document.body.classList.remove('modal-open');
       document.getElementById('header').style.zIndex = '';
+      if (silent === true) return;
+      document.title = PAGE_TITLES.assets;
+      if (assetSlugFromPath(location.pathname)) {
+        if (assetHasListBehind) history.back();
+        else history.replaceState({ page: 'assets' }, '', '/archive');
+      }
+      assetHasListBehind = false;
     }
 
     function toggleMobileMenu() {
@@ -1288,7 +1348,10 @@
       closeMobileMenu();
       document.title = PAGE_TITLES[page] || '데니즈 | Koreli Deniz';
       updateStatusBarColor(page);
-      closeMobileMenu(); closeProject(null, true); closeAsset(); closeBook(); closeBlogPost(null, true);
+      closeProject(null, true); closeAsset(null, true); closeReader(); closeBook(null, true); closeBlogPost(null, true);
+      // 다른 페이지로 이동하면 작업물·블로그 카테고리를 항상 ALL로 되돌림
+      resetWorksFilter(false);
+      resetBlogFilter();
       currentPage = page;
       document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
       const pageEl = document.getElementById('page-' + page);
@@ -1301,58 +1364,113 @@
       document.querySelectorAll('.nav-link[id^="nav-"]').forEach(a => a.classList.remove('active'));
       const an = document.getElementById('nav-' + page);
       if (an) an.classList.add('active');
+      const openMode = opts.history === 'none' ? 'history' : 'initial';
       if (page === 'works') renderWorksGrid(currentFilter);
+      if (page === 'home') renderHomeGrid(currentFilter);
       if (opts.project) {
         const proj = findProjectBySlug(opts.project);
-        if (proj) openProject(proj.id, opts.history === 'none' ? 'history' : 'initial');
+        if (proj) openProject(proj.id, openMode);
         else opts.project = null; // 없는 작업물이면 Works 목록 주소로
       }
-      if (page === 'home') renderHomeGrid(currentFilter);
-      document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === currentFilter));
-      if (page === 'book') loadBooks().then(() => renderBookGrid());
+      if (page === 'book') {
+        loadBooks().then(() => {
+          renderBookGrid();
+          if (opts.book) {
+            const b = findBookBySlug(opts.book);
+            if (b) openBook(b.id, openMode);
+            else history.replaceState({ page: 'book' }, '', '/book'); // 없는 책이면 목록으로
+          }
+        });
+      }
       if (page === 'blog') {
         loadBlogPosts().then(() => {
           renderBlog(currentBlogFilter);
           if (opts.post) {
             const post = findPostBySlug(opts.post);
-            if (post) openBlogPost(post, opts.history === 'none' ? 'history' : 'initial');
+            if (post) openBlogPost(post, openMode);
             else history.replaceState({ page: 'blog' }, '', '/blog'); // 없는 글이면 목록으로
           }
         });
       }
-      if (page === 'assets') renderAssets();
+      if (page === 'assets') {
+        renderAssets();
+        if (opts.asset) {
+          const a = findAssetBySlug(opts.asset);
+          if (a) openAsset(a.id, openMode);
+          else opts.asset = null; // 없는 자료면 Archive 목록 주소로
+        }
+      }
       let url = PAGE_URLS[page] || '/';
       const state = { page };
       if (page === 'blog' && opts.post) { url = '/blog/' + opts.post; state.post = opts.post; }
       if (opts.project) { url = '/works/' + opts.project; state.project = opts.project; }
+      if (page === 'book' && opts.book) { url = '/book/' + opts.book; state.book = opts.book; }
+      if (page === 'assets' && opts.asset) { url = '/archive/' + opts.asset; state.asset = opts.asset; }
       if (opts.history === 'replace') history.replaceState(state, '', url);
       else if (opts.history !== 'none') history.pushState(state, '', url);
       observeReveals(pageEl);
     }
 
+    /* ── 카테고리 초기화 ── */
+    function resetWorksFilter(render) {
+      if (currentFilter === 'ALL' && !render) {
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === 'ALL'));
+        return;
+      }
+      currentFilter = 'ALL';
+      document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === 'ALL'));
+      if (render && currentPage === 'home') renderHomeGrid('ALL');
+    }
+    function resetBlogFilter() {
+      currentBlogFilter = 'ALL';
+      document.querySelectorAll('.blog-filter-btn').forEach(b => b.classList.toggle('active', b.dataset.blogFilter === 'ALL'));
+    }
+    // 홈: 위로 올려서 메인 배너가 다시 보이면 카테고리를 ALL로 (아래로 내리면 전체 작업물이 보임)
+    window.addEventListener('scroll', () => {
+      if (currentPage !== 'home' || currentFilter === 'ALL') return;
+      if (document.body.classList.contains('modal-open')) return;
+      if (window.scrollY < snapTarget() * 0.5) resetWorksFilter(true);
+    }, { passive: true });
+
+    /* ── 주소에서 상세 항목(글·작업물·책·자료) 이름 읽기 ── */
+    function detailSlugFromPath(prefix, path) {
+      const m = (path || '').match(new RegExp('^' + prefix + '/([^/?#]+)/?$'));
+      return m ? m[1] : null;
+    }
+    function bookSlugFromPath(path) { return detailSlugFromPath('/book', path); }
+    function assetSlugFromPath(path) { return detailSlugFromPath('/archive', path); }
+    function detailsFromState(st) {
+      const path = location.pathname;
+      return {
+        post: st.post || slugFromPath(path),
+        project: st.project || projectSlugFromPath(path),
+        book: st.book || bookSlugFromPath(path),
+        asset: st.asset || assetSlugFromPath(path),
+      };
+    }
+
     window.addEventListener('popstate', (e) => {
       const st = e.state || {};
       const page = st.page || getInitialPage();
-      const slug = st.post || slugFromPath(location.pathname);
-      const proj = st.project || projectSlugFromPath(location.pathname);
-      // 같은 페이지 안에서 글/작업물 ↔ 목록 이동은 페이지를 다시 그리지 않고 팝업만 열고 닫기
+      const d = detailsFromState(st);
+      // 같은 페이지 안에서 상세 ↔ 목록 이동은 페이지를 다시 그리지 않고 팝업만 열고 닫기
       if (page === currentPage) {
-        if (page === 'blog') {
-          if (slug) { const post = findPostBySlug(slug); if (post) openBlogPost(post, 'history'); }
-          else closeBlogPost(null, true);
-        }
-        if (proj) { const p = findProjectBySlug(proj); if (p) openProject(p.id, 'history'); }
-        else closeProject(null, true);
-        if (!slug && !proj) document.title = PAGE_TITLES[page] || PAGE_TITLES.home;
+        if (d.post) { const x = findPostBySlug(d.post); if (x) openBlogPost(x, 'history'); } else closeBlogPost(null, true);
+        if (d.project) { const x = findProjectBySlug(d.project); if (x) openProject(x.id, 'history'); } else closeProject(null, true);
+        if (d.book) { const x = findBookBySlug(d.book); if (x) openBook(x.id, 'history'); } else { closeReader(); closeBook(null, true); }
+        if (d.asset) { const x = findAssetBySlug(d.asset); if (x) openAsset(x.id, 'history'); } else closeAsset(null, true);
+        if (!d.post && !d.project && !d.book && !d.asset) document.title = PAGE_TITLES[page] || PAGE_TITLES.home;
         return;
       }
-      navigate(page, { history: 'none', post: slug, project: proj });
+      navigate(page, Object.assign({ history: 'none' }, d));
     });
 
     function getInitialPage() {
       const path = window.location.pathname;
       if (slugFromPath(path)) return 'blog';
       if (projectSlugFromPath(path)) return 'works';
+      if (bookSlugFromPath(path)) return 'book';
+      if (assetSlugFromPath(path)) return 'assets';
       const found = Object.entries(PAGE_URLS).find(([, url]) => url === path.replace(/\/$/, '') || url === path);
       return found ? found[0] : 'home';
     }
@@ -1410,7 +1528,12 @@
       projectHasListBehind = false;
     }
 
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeProject(); closeAsset(); closeBook(); closeReader(); closeBlogPost(); } });
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      // 책 뷰어가 열려 있으면 뷰어만 닫고 책 소개 화면은 그대로
+      if (document.getElementById('book-reader-backdrop').classList.contains('active')) { closeReader(); return; }
+      closeProject(); closeAsset(); closeBook(); closeBlogPost();
+    });
 
     function updateHeader(page) {
       const navLinks = document.querySelectorAll('#main-nav .nav-link');
@@ -1517,7 +1640,7 @@
     populateConnectBars();
     loadBlogPosts().catch(e => console.error(e));
     const initialPage = getInitialPage();
-    navigate(initialPage, { history: 'replace', post: slugFromPath(window.location.pathname), project: projectSlugFromPath(window.location.pathname) });
+    navigate(initialPage, Object.assign({ history: 'replace' }, detailsFromState({})));
   </script>
 </body>
 </html>
