@@ -846,21 +846,6 @@
     </button>
   </div>
 
-  <!-- BLOG POST MODAL -->
-  <div id="blog-modal-backdrop" class="blog-modal-backdrop" onclick="closeBlogPost(event)">
-    <div class="blog-modal" onclick="event.stopPropagation()">
-      <button class="blog-modal-close" onclick="closeBlogPost()" aria-label="Close">&times;</button>
-      <div class="blog-modal-date" id="blog-modal-date"></div>
-      <div class="blog-modal-title" id="blog-modal-title"></div>
-      <div class="blog-modal-tags" id="blog-modal-tags"></div>
-      <hr class="blog-modal-divider" />
-      <div class="blog-modal-body" id="blog-modal-body"></div>
-    </div>
-    <button class="blog-modal-back-fab" onclick="closeBlogPost()" aria-label="Back" type="button">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
-    </button>
-  </div>
-
   <script>
     /* ═══════════════════════════════════════════════
        PROJECT DATA
@@ -1110,8 +1095,30 @@
     const POSTS_PER_PAGE = 10;
     let currentBlogPage = 1;
 
-    /* ── BLOG POST MODAL ── */
-    function openBlogPost(post) {
+    /* ── BLOG POST MODAL + 글마다 고유 주소 (/blog/글이름) ── */
+    // 주소에 쓰일 이름: index.json에 slug가 있으면 그것, 없으면 파일명(.md 제외)
+    function postSlug(post) {
+      if (post.slug) return String(post.slug);
+      return String(post.file || post.title || '').split('/').pop().replace(/\.(md|markdown|txt)$/i, '');
+    }
+    function postUrl(post) { return '/blog/' + encodeURIComponent(postSlug(post)); }
+    function findPostBySlug(slug) {
+      if (!slug) return null;
+      let s = slug; try { s = decodeURIComponent(slug); } catch(e) {}
+      return blogPosts.find(p => postSlug(p) === s) || null;
+    }
+    function slugFromPath(path) {
+      const m = (path || '').match(/^\/blog\/([^\/?#]+)\/?$/);
+      return m ? m[1] : null;
+    }
+    let blogPostHasListBehind = false; // 이 글 바로 뒤(history)에 /blog 목록이 있는지
+
+    // mode: 'push' = 목록에서 클릭 / 'history' = 앞으로·뒤로가기 / 'initial' = 공유 링크로 바로 들어옴
+    function openBlogPost(post, mode) {
+      mode = mode || 'push';
+      if (mode === 'push') history.pushState({ page: 'blog', post: postSlug(post) }, '', postUrl(post));
+      blogPostHasListBehind = mode !== 'initial';
+      document.title = post.title + ' | 데니즈 Koreli Deniz';
       document.getElementById('blog-modal-date').textContent = post.date;
       document.getElementById('blog-modal-title').textContent = post.title;
       const tagsEl = document.getElementById('blog-modal-tags');
@@ -1124,12 +1131,20 @@
       document.getElementById('header').style.zIndex = '-1';
     }
 
-    function closeBlogPost(e) {
+    // silent: 주소는 건드리지 않고 팝업만 닫기 (다른 메뉴로 이동하거나 뒤로가기 했을 때)
+    function closeBlogPost(e, silent) {
       const backdrop = document.getElementById('blog-modal-backdrop');
       if (!backdrop.classList.contains('active')) return;
       backdrop.classList.remove('active');
       document.body.classList.remove('modal-open');
       document.getElementById('header').style.zIndex = '';
+      if (silent === true) return;
+      document.title = PAGE_TITLES.blog;
+      if (slugFromPath(location.pathname)) {
+        if (blogPostHasListBehind) history.back();                 // 목록에서 열었으면 뒤로 → /blog
+        else history.replaceState({ page: 'blog' }, '', '/blog');  // 링크로 바로 들어왔으면 주소만 /blog로
+      }
+      blogPostHasListBehind = false;
     }
 
     // '2024-06-19', '2024.06.19', '2024/6/19' → 'Jun 19, 2024' (형식이 다르면 원문 그대로)
@@ -1256,20 +1271,24 @@
 
     const PAGE_URLS = { home:'/', works:'/works', blog:'/blog', book:'/book', assets:'/archive', contact:'/contact', info:'/about' };
 
-    function navigate(page) {
+    const PAGE_TITLES = {
+      home: '데니즈 | Koreli Deniz',
+      works: 'Works | 데니즈 Koreli Deniz',
+      blog: 'Blog | 데니즈 Koreli Deniz',
+      book: 'Book | 데니즈 Koreli Deniz',
+      assets: 'Archive | 데니즈 Koreli Deniz',
+      contact: 'Contact | 데니즈 Koreli Deniz',
+      info: 'About | 데니즈 Koreli Deniz'
+    };
+
+    // opts.history = 'push'(기본) | 'replace'(첫 로딩) | 'none'(뒤로가기)
+    // opts.post = 열어둘 블로그 글 / opts.project = 열어둘 작업물
+    function navigate(page, opts) {
+      opts = opts || {};
       closeMobileMenu();
-      const PAGE_TITLES = {
-        home: '데니즈 | Koreli Deniz',
-        works: 'Works | 데니즈 Koreli Deniz',
-        blog: 'Blog | 데니즈 Koreli Deniz',
-        book: 'Book | 데니즈 Koreli Deniz',
-        assets: 'Archive | 데니즈 Koreli Deniz',
-        contact: 'Contact | 데니즈 Koreli Deniz',
-        info: 'About | 데니즈 Koreli Deniz'
-      };
       document.title = PAGE_TITLES[page] || '데니즈 | Koreli Deniz';
       updateStatusBarColor(page);
-      closeMobileMenu(); closeProject(); closeAsset(); closeBook(); closeBlogPost(); closeBlogPost();
+      closeMobileMenu(); closeProject(null, true); closeAsset(); closeBook(); closeBlogPost(null, true);
       currentPage = page;
       document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
       const pageEl = document.getElementById('page-' + page);
@@ -1283,30 +1302,87 @@
       const an = document.getElementById('nav-' + page);
       if (an) an.classList.add('active');
       if (page === 'works') renderWorksGrid(currentFilter);
+      if (opts.project) {
+        const proj = findProjectBySlug(opts.project);
+        if (proj) openProject(proj.id, opts.history === 'none' ? 'history' : 'initial');
+        else opts.project = null; // 없는 작업물이면 Works 목록 주소로
+      }
       if (page === 'home') renderHomeGrid(currentFilter);
       document.querySelectorAll('.filter-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === currentFilter));
       if (page === 'book') loadBooks().then(() => renderBookGrid());
       if (page === 'blog') {
         loadBlogPosts().then(() => {
           renderBlog(currentBlogFilter);
+          if (opts.post) {
+            const post = findPostBySlug(opts.post);
+            if (post) openBlogPost(post, opts.history === 'none' ? 'history' : 'initial');
+            else history.replaceState({ page: 'blog' }, '', '/blog'); // 없는 글이면 목록으로
+          }
         });
       }
       if (page === 'assets') renderAssets();
-      const url = PAGE_URLS[page] || '/';
-      history.pushState({ page }, '', url);
+      let url = PAGE_URLS[page] || '/';
+      const state = { page };
+      if (page === 'blog' && opts.post) { url = '/blog/' + opts.post; state.post = opts.post; }
+      if (opts.project) { url = '/works/' + opts.project; state.project = opts.project; }
+      if (opts.history === 'replace') history.replaceState(state, '', url);
+      else if (opts.history !== 'none') history.pushState(state, '', url);
       observeReveals(pageEl);
     }
 
-    window.addEventListener('popstate', (e) => { if (e.state && e.state.page) navigate(e.state.page); });
+    window.addEventListener('popstate', (e) => {
+      const st = e.state || {};
+      const page = st.page || getInitialPage();
+      const slug = st.post || slugFromPath(location.pathname);
+      const proj = st.project || projectSlugFromPath(location.pathname);
+      // 같은 페이지 안에서 글/작업물 ↔ 목록 이동은 페이지를 다시 그리지 않고 팝업만 열고 닫기
+      if (page === currentPage) {
+        if (page === 'blog') {
+          if (slug) { const post = findPostBySlug(slug); if (post) openBlogPost(post, 'history'); }
+          else closeBlogPost(null, true);
+        }
+        if (proj) { const p = findProjectBySlug(proj); if (p) openProject(p.id, 'history'); }
+        else closeProject(null, true);
+        if (!slug && !proj) document.title = PAGE_TITLES[page] || PAGE_TITLES.home;
+        return;
+      }
+      navigate(page, { history: 'none', post: slug, project: proj });
+    });
 
     function getInitialPage() {
       const path = window.location.pathname;
-      const found = Object.entries(PAGE_URLS).find(([, url]) => url === path);
+      if (slugFromPath(path)) return 'blog';
+      if (projectSlugFromPath(path)) return 'works';
+      const found = Object.entries(PAGE_URLS).find(([, url]) => url === path.replace(/\/$/, '') || url === path);
       return found ? found[0] : 'home';
     }
 
-    function openProject(id) {
+    /* ── 작업물마다 고유 주소 (/works/작업이름) ── */
+    // 주소에 쓰일 이름: slug가 있으면 그것, 없으면 이미지 폴더 이름(images/폴더/...), 그것도 없으면 id
+    function projectSlug(p) {
+      if (p.slug) return String(p.slug);
+      const m = String(p.thumb || '').match(/\/images\/([^\/]+)\//);
+      return m ? m[1] : p.id;
+    }
+    function findProjectBySlug(slug) {
+      if (!slug) return null;
+      let s = slug; try { s = decodeURIComponent(slug); } catch(e) {}
+      return projects.find(p => projectSlug(p) === s || p.id === s) || null;
+    }
+    function projectSlugFromPath(path) {
+      const m = (path || '').match(/^\/works\/([^\/?#]+)\/?$/);
+      return m ? m[1] : null;
+    }
+    let projectHasListBehind = false;
+
+    // mode: 'push' = 목록에서 클릭 / 'history' = 앞으로·뒤로가기 / 'initial' = 공유 링크로 바로 들어옴
+    function openProject(id, mode) {
       const p = projects.find(x => x.id === id); if (!p) return;
+      mode = mode || 'push';
+      const slug = projectSlug(p);
+      if (mode === 'push') history.pushState({ page: currentPage, project: slug }, '', '/works/' + encodeURIComponent(slug));
+      projectHasListBehind = mode !== 'initial';
+      document.title = p.title + ' | 데니즈 Koreli Deniz';
       document.getElementById('project-title').textContent = p.title;
       document.getElementById('project-meta').textContent = p.year + ' · ' + p.categories.join(', ');
       document.getElementById('project-desc').textContent = p.desc;
@@ -1319,11 +1395,19 @@
       requestAnimationFrame(() => observeModalImages(backdrop, '.project-images img'));
     }
 
-    function closeProject(e) {
+    // silent: 주소는 건드리지 않고 팝업만 닫기
+    function closeProject(e, silent) {
       const backdrop = document.getElementById('project-modal-backdrop');
       if (!backdrop.classList.contains('active')) return;
       backdrop.classList.remove('active'); document.body.classList.remove('modal-open');
       document.getElementById('header').style.zIndex = '';
+      if (silent === true) return;
+      document.title = PAGE_TITLES[currentPage] || PAGE_TITLES.home;
+      if (projectSlugFromPath(location.pathname)) {
+        if (projectHasListBehind) history.back();   // 목록에서 열었으면 뒤로 → 원래 화면(홈 또는 Works)
+        else history.replaceState({ page: currentPage }, '', PAGE_URLS[currentPage] || '/');
+      }
+      projectHasListBehind = false;
     }
 
     document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeProject(); closeAsset(); closeBook(); closeReader(); closeBlogPost(); } });
@@ -1433,8 +1517,7 @@
     populateConnectBars();
     loadBlogPosts().catch(e => console.error(e));
     const initialPage = getInitialPage();
-    history.replaceState({ page: initialPage }, '', PAGE_URLS[initialPage] || '/');
-    navigate(initialPage);
+    navigate(initialPage, { history: 'replace', post: slugFromPath(window.location.pathname), project: projectSlugFromPath(window.location.pathname) });
   </script>
 </body>
 </html>
