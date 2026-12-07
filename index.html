@@ -1614,19 +1614,51 @@
     /* ═══════════════════════════════════════════════
        HOME: 고정 배너 + 쫀득한 스크롤
     ═══════════════════════════════════════════════ */
+    // 배너 ↔ 작업물 사이에서만 스냅(착 붙는 모션)을 쓰고,
+    // 작업물 영역에 도착하면 스냅을 꺼서 Works 페이지처럼 자연스럽게 스크롤되게 함
     let homeScrollOn = false;
-    function stopSnap() {}
+    let homeAutoScrolling = false;
+    let homeSettleTimer = null;
+    function stopSnap() { clearTimeout(homeSettleTimer); homeAutoScrolling = false; }
     function snapTarget() { return document.getElementById('hero').offsetHeight; }
-    function snapTo(y) { window.scrollTo({ top: y, behavior: 'smooth' }); }
-    function onHomeScroll() {}
+    function snapTo(y) {
+      homeAutoScrolling = true;
+      window.scrollTo({ top: y, behavior: 'smooth' });
+      setTimeout(() => { homeAutoScrolling = false; onHomeScrollEnd(); }, 900); // 안전장치
+    }
+    function setSnap(on) { document.documentElement.classList.toggle('home-snap', on); }
+    function snapIsOn() { return document.documentElement.classList.contains('home-snap'); }
+
+    // 스크롤이 멈췄을 때 상태 정리
+    function onHomeScrollEnd() {
+      if (!homeScrollOn || currentPage !== 'home') return;
+      if (document.body.classList.contains('modal-open')) return;
+      const y = window.scrollY, H = snapTarget();
+      if (y >= H - 2) { setSnap(false); return; }      // 작업물 영역 → 자유 스크롤
+      if (y <= 2) { homeAutoScrolling = false; setSnap(true); return; } // 배너 맨 위 → 스냅 다시 켬
+      if (homeAutoScrolling) return;
+      if (!snapIsOn()) {
+        // 작업물에서 위로 올라오다 배너 중간에 멈춘 경우: 부드럽게 마무리
+        snapTo(y < H * 0.85 ? 0 : H);
+      }
+    }
+    function onHomeScroll() {
+      if (!homeScrollOn) return;
+      clearTimeout(homeSettleTimer);
+      homeSettleTimer = setTimeout(onHomeScrollEnd, 140); // scrollend 미지원 브라우저(사파리 등)용
+    }
+    window.addEventListener('scroll', onHomeScroll, { passive: true });
+    if ('onscrollend' in window) window.addEventListener('scrollend', () => { clearTimeout(homeSettleTimer); onHomeScrollEnd(); });
+
     // 홈 작업물 영역 맨 위로 고정 (배너가 전혀 보이지 않게)
     function lockToWorks() {
       const go = () => window.scrollTo({ top: snapTarget(), behavior: 'instant' });
-      go(); requestAnimationFrame(() => { go(); setTimeout(go, 120); });
+      go(); requestAnimationFrame(() => { go(); setTimeout(() => { go(); setSnap(false); }, 120); });
     }
     function setupHomeScroll(on) {
       homeScrollOn = on;
-      document.documentElement.classList.toggle('home-snap', on);
+      stopSnap();
+      setSnap(on);
     }
 
     let lastW = window.innerWidth;
