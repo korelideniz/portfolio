@@ -951,7 +951,7 @@
       const metaTheme = document.getElementById('meta-theme-color');
       if (metaTheme) metaTheme.setAttribute('content', color);
       // 홈은 배너 아래가 검은 작업물 영역이라, 끝까지 당겼을 때(오버스크롤) 보이는 바탕도 검정으로
-      const bg = page === 'home' ? '#000000' : color;
+      const bg = page === 'home' ? (window.scrollY < (document.getElementById('hero').offsetHeight / 2) ? '#D93939' : '#000000') : color;
       document.documentElement.style.background = bg;
       document.body.style.background = bg;
     }
@@ -1630,51 +1630,108 @@
     /* ═══════════════════════════════════════════════
        HOME: 고정 배너 + 쫀득한 스크롤
     ═══════════════════════════════════════════════ */
-    // 배너 ↔ 작업물 사이에서만 스냅(착 붙는 모션)을 쓰고,
-    // 작업물 영역에 도착하면 스냅을 꺼서 Works 페이지처럼 자연스럽게 스크롤되게 함
+    // 홈 스크롤
+    // · 배너 ↔ 작업물: 한 번 스와이프/휠로 바로 넘어가는 모션 (직접 애니메이션)
+    // · 작업물 안: 브라우저 기본 스크롤 그대로 (Works 페이지와 동일, 끊김 없음)
+    const HOME_ANIM_MS = 650;
     let homeScrollOn = false;
-    let homeAutoScrolling = false;
-    let homeSettleTimer = null;
-    function stopSnap() { clearTimeout(homeSettleTimer); homeAutoScrolling = false; }
+    let homeAnimating = false;
+    let homeLockUntil = 0;
+    let homeTouching = false;
+    let homeIdleTimer = null;
+    function stopSnap() { clearTimeout(homeIdleTimer); }
     function snapTarget() { return document.getElementById('hero').offsetHeight; }
-    function snapTo(y) {
-      homeAutoScrolling = true;
-      window.scrollTo({ top: y, behavior: 'smooth' });
-      setTimeout(() => { homeAutoScrolling = false; onHomeScrollEnd(); }, 900); // 안전장치
+    function homeActive() {
+      return homeScrollOn && currentPage === 'home'
+        && !document.body.classList.contains('modal-open') && !document.body.classList.contains('menu-open');
     }
-    function setSnap(on) { document.documentElement.classList.toggle('home-snap', on); }
-    function snapIsOn() { return document.documentElement.classList.contains('home-snap'); }
+    function homeLocked() { return homeAnimating || performance.now() < homeLockUntil; }
+    function snapTo(target) {
+      const start = window.scrollY, dist = target - start;
+      homeLockUntil = performance.now() + HOME_ANIM_MS + 250; // 트랙패드 관성 무시
+      if (Math.abs(dist) < 1) return;
+      homeAnimating = true;
+      const t0 = performance.now();
+      const ease = t => 1 - Math.pow(1 - t, 3);
+      const step = (now) => {
+        const t = Math.min(1, (now - t0) / HOME_ANIM_MS);
+        window.scrollTo({ top: start + dist * ease(t), behavior: 'instant' });
+        if (t < 1) requestAnimationFrame(step);
+        else { homeAnimating = false; updateHomeBg(); }
+      };
+      requestAnimationFrame(step);
+    }
 
-    // 스크롤이 멈췄을 때 상태 정리
-    function onHomeScrollEnd() {
-      if (!homeScrollOn || currentPage !== 'home') return;
-      if (document.body.classList.contains('modal-open')) return;
-      const y = window.scrollY, H = snapTarget();
-      if (y >= H - 2) { setSnap(false); return; }      // 작업물 영역 → 자유 스크롤
-      if (y <= 2) { homeAutoScrolling = false; setSnap(true); return; } // 배너 맨 위 → 스냅 다시 켬
-      if (homeAutoScrolling) return;
-      if (!snapIsOn()) {
-        // 작업물에서 위로 올라오다 배너 중간에 멈춘 경우: 부드럽게 마무리
-        snapTo(y < H * 0.85 ? 0 : H);
-      }
+    // 끌어당겼을 때 보이는 바탕색: 배너 쪽은 배너 빨강, 작업물 쪽은 검정
+    let homeBgColor = null;
+    function updateHomeBg() {
+      if (currentPage !== 'home') { homeBgColor = null; return; }
+      const c = window.scrollY < snapTarget() / 2 ? '#D93939' : '#000000';
+      if (c === homeBgColor) return;
+      homeBgColor = c;
+      document.documentElement.style.background = c;
+      document.body.style.background = c;
     }
+
+    // PC 마우스 휠 / 트랙패드
+    window.addEventListener('wheel', (e) => {
+      if (!homeActive()) return;
+      if (homeLocked()) { e.preventDefault(); return; }
+      if (Math.abs(e.deltaY) < 2) return;
+      const H = snapTarget(), y = window.scrollY, down = e.deltaY > 0;
+      if (y < H - 2) { e.preventDefault(); snapTo(down ? H : 0); }          // 배너 → 한 번에 이동
+      else if (y <= H + 2 && !down) { e.preventDefault(); snapTo(0); }       // 작업물 맨 위에서 위로 → 배너
+    }, { passive: false });
+
+    // 휴대폰 터치
+    let touchStartY = 0, touchMode = null, touchDone = false;
+    document.addEventListener('touchstart', (e) => {
+      homeTouching = true;
+      if (!homeActive()) { touchMode = null; return; }
+      const H = snapTarget(), y = window.scrollY;
+      touchStartY = e.touches[0].clientY; touchDone = false;
+      touchMode = y < H - 2 ? 'banner' : (y <= H + 2 ? 'top' : 'works');
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+      if (!homeActive() || !touchMode) return;
+      if (homeLocked()) { e.preventDefault(); return; }
+      const dy = touchStartY - e.touches[0].clientY; // + : 아래로 스크롤 / - : 위로 스크롤
+      if (touchMode === 'banner') {
+        e.preventDefault();
+        if (!touchDone && Math.abs(dy) > 10) { touchDone = true; snapTo(dy > 0 ? snapTarget() : 0); }
+      } else if (touchMode === 'top' && dy < 0) {
+        e.preventDefault();
+        if (!touchDone && -dy > 10) { touchDone = true; snapTo(0); }
+      }
+    }, { passive: false });
+    document.addEventListener('touchend', () => { homeTouching = false; scheduleHomeIdle(); }, { passive: true });
+    document.addEventListener('touchcancel', () => { homeTouching = false; }, { passive: true });
+
+    // 작업물에서 관성으로 올라오다 배너 중간에 멈춘 경우 → 배너 맨 위로 마무리
+    function onHomeScrollIdle() {
+      if (!homeActive() || homeTouching || homeAnimating) return;
+      const y = window.scrollY, H = snapTarget();
+      if (y > 2 && y < H - 2) snapTo(0);
+    }
+    function scheduleHomeIdle() { clearTimeout(homeIdleTimer); homeIdleTimer = setTimeout(onHomeScrollIdle, 150); }
     function onHomeScroll() {
-      if (!homeScrollOn) return;
-      clearTimeout(homeSettleTimer);
-      homeSettleTimer = setTimeout(onHomeScrollEnd, 140); // scrollend 미지원 브라우저(사파리 등)용
+      if (currentPage !== 'home') return;
+      updateHomeBg();
+      if (!homeAnimating) scheduleHomeIdle();
     }
     window.addEventListener('scroll', onHomeScroll, { passive: true });
-    if ('onscrollend' in window) window.addEventListener('scrollend', () => { clearTimeout(homeSettleTimer); onHomeScrollEnd(); });
 
     // 홈 작업물 영역 맨 위로 고정 (배너가 전혀 보이지 않게)
     function lockToWorks() {
       const go = () => window.scrollTo({ top: snapTarget(), behavior: 'instant' });
-      go(); requestAnimationFrame(() => { go(); setTimeout(() => { go(); setSnap(false); }, 120); });
+      go(); requestAnimationFrame(() => { go(); setTimeout(go, 120); });
     }
     function setupHomeScroll(on) {
       homeScrollOn = on;
       stopSnap();
-      setSnap(on);
+      document.documentElement.classList.remove('home-snap'); // CSS 스냅은 쓰지 않음
+      homeBgColor = null;
+      if (on) updateHomeBg();
     }
 
     let lastW = window.innerWidth;
